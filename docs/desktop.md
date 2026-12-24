@@ -48,15 +48,14 @@ sudo ./scripts/linux-setup-adapter.sh
 Then unplug and replug the adapter. To revert to normal Wi-Fi later, remove `/etc/modprobe.d/fpvdroid-blacklist-rtw88.conf` and reload `rtw88_8822bu`.
 
 ### Windows
-Windows attaches its default Wi-Fi driver; swap it once to Microsoft's generic **WinUSB** driver using [Zadig](https://zadig.akeo.ie/):
+`fpvdroid.exe` **automatically switches** any supported RTL8812BU adapter to Microsoft's built-in **WinUSB** driver when opened (accept the Administrator prompt once) and **automatically restores** the original Windows Wi-Fi driver when closed:
 
-1. Plug in the adapter and launch **Zadig**.
-2. Enable **Options → List All Devices**.
-3. Pick the adapter (verify its USB ID matches the table above).
-4. Set the target driver to **WinUSB** and click **Replace Driver**.
-5. Launch `fpvdroid.exe`.
+1. Plug the adapter directly into a **USB 3.0 port** (avoid hubs).
+2. Launch `fpvdroid.exe` and accept the UAC prompt once.
+3. Adapters that were already permanently bound to WinUSB (e.g. via Zadig) are left untouched on exit.
+4. You can toggle this behavior or trigger **Switch to WinUSB** / **Restore Wi-Fi Driver** manually from the **Signal** tab.
 
-To restore normal Wi-Fi later, open **Device Manager**, uninstall the device (check delete driver software), and replug it.
+Manual fallback (if Auto-WinUSB is disabled): install WinUSB with [Zadig](https://zadig.akeo.ie/) (**Options → List All Devices → WinUSB → Replace Driver**).
 
 ## DVR Recording
 

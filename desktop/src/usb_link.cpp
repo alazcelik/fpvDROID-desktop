@@ -13,6 +13,7 @@
 #include "log.h"
 #include "session.h"
 #include "usbmode.h"
+#include "win_driver.h"
 
 namespace kp::desktop {
 
@@ -33,7 +34,10 @@ std::string port_path(libusb_device *d) {
 
 std::string os_permission_hint() {
 #ifdef _WIN32
-  return "Windows: install the WinUSB driver with Zadig (Signal -> Setup Guide).";
+  if (!win_driver::is_elevated()) {
+    return "Windows: restart as Admin for auto-WinUSB, or install WinUSB via Zadig.";
+  }
+  return "Windows: auto-WinUSB could not bind the adapter (see Signal -> Setup Guide / Zadig).";
 #else
   return "Linux: unload rtw88_8822bu and install the udev rule (scripts/linux-setup-adapter.sh).";
 #endif
@@ -41,7 +45,7 @@ std::string os_permission_hint() {
 
 std::string os_busy_hint() {
 #ifdef _WIN32
-  return "Adapter in use. Close other apps or replace its Wi-Fi driver with WinUSB via Zadig.";
+  return "Adapter in use. Close other apps or click Switch to WinUSB in the Signal tab.";
 #else
   return "Adapter in use (likely rtw88_8822bu kernel driver). Run scripts/linux-setup-adapter.sh.";
 #endif
@@ -123,14 +127,19 @@ DesktopUsbLink::DesktopUsbLink(kp::FrameSink frames, kp::PictureKeeper keeper, b
   _worker = std::thread(&DesktopUsbLink::worker_loop, this);
 }
 
-DesktopUsbLink::~DesktopUsbLink() {
+DesktopUsbLink::~DesktopUsbLink() { shutdown(); }
+
+void DesktopUsbLink::shutdown() {
   stop();
   {
     std::lock_guard<std::mutex> l(_wm);
     _wquit = true;
+    // Drop queued open/switch jobs so shutdown finishes promptly and never reopens USB.
+    _wjobs.clear();
   }
   _wcv.notify_all();
   if (_worker.joinable()) _worker.join();
+  _radio.close();
 }
 
 void DesktopUsbLink::worker_loop() {
@@ -199,6 +208,7 @@ void DesktopUsbLink::set_state(State st, const std::string &msg, const std::stri
 }
 
 void DesktopUsbLink::retry_now() {
+  _auto_winusb_paused.store(false, std::memory_order_relaxed);
   {
     std::lock_guard<std::mutex> l(_m);
     _failures = 0;
@@ -211,6 +221,7 @@ void DesktopUsbLink::retry_now() {
 }
 
 void DesktopUsbLink::reconnect() {
+  _auto_winusb_paused.store(false, std::memory_order_relaxed);
   {
     std::lock_guard<std::mutex> l(_m);
     _gen++;
@@ -222,6 +233,106 @@ void DesktopUsbLink::reconnect() {
   set_state(State::Reopening, "Reconnecting adapter...");
   enqueue([this] { _radio.close(); });
   if (_sim_mode) open_adapter(State::Reopening, "Reopening simulated receiver...", false);
+}
+
+void DesktopUsbLink::set_auto_winusb(bool on) { _auto_winusb.store(on, std::memory_order_relaxed); }
+
+void DesktopUsbLink::pause_auto_winusb(bool paused) { _auto_winusb_paused.store(paused, std::memory_order_relaxed); }
+
+void DesktopUsbLink::switch_driver_to_winusb() {
+#ifdef _WIN32
+  if (_sim_mode) return;
+  _auto_winusb_paused.store(false, std::memory_order_relaxed);
+  uint64_t gen;
+  {
+    std::lock_guard<std::mutex> l(_m);
+    gen = ++_gen;
+    _opening = true;
+    _failures = 0;
+    _next_try_s = 0.0;
+    _switched_key.clear();
+  }
+  set_state(State::Switching, "Switching adapter to WinUSB driver...");
+  enqueue([this, gen] {
+    _radio.close();
+    auto list = enumerate_adapters();
+    if (list.empty()) {
+      std::lock_guard<std::mutex> l(_m);
+      if (gen != _gen) return;
+      _opening = false;
+      _state = State::NoAdapter;
+      _message = "Plug in an RTL8812BU USB Wi-Fi adapter.";
+      _cause.clear();
+      return;
+    }
+    bool any_switched = false;
+    bool ok_all = true;
+    std::string last_detail;
+    for (const auto &a : list) {
+      bool sw = false;
+      std::string det;
+      if (!win_driver::ensure_winusb_bound(a.vid, a.pid, a.name, &sw, &det)) {
+        ok_all = false;
+      }
+      if (sw) any_switched = true;
+      last_detail = det;
+    }
+    if (any_switched) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    }
+    std::lock_guard<std::mutex> l(_m);
+    if (gen != _gen) return;
+    _opening = false;
+    _last_scan_s = 0.0;
+    if (ok_all) {
+      _next_try_s = 0.0;
+      _state = State::Opening;
+      _message = "WinUSB ready, opening adapter...";
+      _cause.clear();
+    } else {
+      _next_try_s = now_s() + 5.0;
+      _state = State::Waiting;
+      _message = !win_driver::is_elevated()
+                     ? "Administrator privileges needed for auto-WinUSB (click Restart as Admin in Signal tab)."
+                     : ("WinUSB driver switch failed: " + last_detail);
+      _cause = last_detail;
+    }
+  });
+#else
+  reconnect();
+#endif
+}
+
+void DesktopUsbLink::restore_wifi_driver() {
+#ifdef _WIN32
+  if (_sim_mode) return;
+  _auto_winusb_paused.store(true, std::memory_order_relaxed);
+  uint64_t gen;
+  {
+    std::lock_guard<std::mutex> l(_m);
+    gen = ++_gen;
+    _opening = true;
+    _holding = false;
+  }
+  set_state(State::Waiting, "Restoring Windows Wi-Fi driver...");
+  enqueue([this, gen] {
+    _radio.close();
+    std::string detail;
+    const int rc = win_driver::restore_all_drivers(&detail);
+    KP_LOGI("usb_link: manual Wi-Fi restore -> %d (%s)", rc, detail.c_str());
+    std::lock_guard<std::mutex> l(_m);
+    if (gen != _gen) return;
+    _opening = false;
+    _state = State::Waiting;
+    if (rc >= 0) {
+      _message = "Wi-Fi driver restored. Click Switch to WinUSB or Reconnect to resume FPV.";
+      _cause = detail;
+    } else {
+      _message = "Failed to restore Wi-Fi driver.";
+      _cause = detail;
+    }
+  });
+#endif
 }
 
 void DesktopUsbLink::force_usb3_switch() {
@@ -278,6 +389,46 @@ void DesktopUsbLink::open_adapter(State kind, const std::string &note, bool forc
   set_state(do_switch ? State::Switching : kind, do_switch ? "Switching adapter to USB 3..." : note);
 
   enqueue([this, gen, ad, kind, do_switch, force_switch] {
+#ifdef _WIN32
+    if (!_sim_mode && _auto_winusb.load(std::memory_order_relaxed) &&
+        !_auto_winusb_paused.load(std::memory_order_relaxed)) {
+      bool need_bind = false;
+      for (const auto &info : win_driver::list_adapters()) {
+        if (info.vid == ad.vid && info.pid == ad.pid && !info.is_winusb) {
+          need_bind = true;
+          break;
+        }
+      }
+      if (need_bind) {
+        {
+          std::lock_guard<std::mutex> l(_m);
+          if (gen != _gen) return;
+          _state = State::Switching;
+          _message = "Switching adapter to WinUSB driver...";
+          _cause.clear();
+        }
+        bool switched = false;
+        std::string driver_detail;
+        if (!win_driver::ensure_winusb_bound(ad.vid, ad.pid, ad.name, &switched, &driver_detail)) {
+          KP_LOGE("usb_link: auto-WinUSB failed for %04x:%04x: %s", ad.vid, ad.pid, driver_detail.c_str());
+          std::lock_guard<std::mutex> l(_m);
+          if (gen != _gen) return;
+          _opening = false;
+          _state = State::Waiting;
+          _message = !win_driver::is_elevated()
+                         ? "Administrator privileges needed for auto-WinUSB (click Restart as Admin in Signal tab)."
+                         : ("WinUSB driver switch failed: " + driver_detail);
+          _cause = driver_detail;
+          _next_try_s = now_s() + 5.0;
+          return;
+        }
+        if (switched) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+      }
+    }
+#endif
+
     if (do_switch) {
       std::string detail;
       const wsdr::Usb3Switch sw = wsdr::request_usb3(wsdr::kPid8812bu, ad.bus, ad.port, &detail, force_switch);
@@ -327,7 +478,13 @@ void DesktopUsbLink::open_adapter(State kind, const std::string &note, bool forc
     } catch (const std::exception &e) {
       const std::string what = e.what();
       std::string friendly = "Failed to start adapter.";
-      if (what.find("permission") != std::string::npos || what.find("ACCESS") != std::string::npos) {
+      if (what.find("NOT_SUPPORTED") != std::string::npos) {
+#ifdef _WIN32
+        friendly = "Windows Wi-Fi driver is active. Enable Auto-WinUSB (run as Admin) or use Zadig.";
+#else
+        friendly = os_permission_hint();
+#endif
+      } else if (what.find("permission") != std::string::npos || what.find("ACCESS") != std::string::npos) {
         friendly = os_permission_hint();
       } else if (what.find("busy") != std::string::npos || what.find("claim") != std::string::npos) {
         friendly = os_busy_hint();
@@ -348,7 +505,8 @@ void DesktopUsbLink::open_adapter(State kind, const std::string &note, bool forc
   });
 }
 
-void DesktopUsbLink::tick(const DesktopSettings &) {
+void DesktopUsbLink::tick(const DesktopSettings &s) {
+  _auto_winusb.store(s.auto_winusb, std::memory_order_relaxed);
   const double t = now_s();
   bool fire_up = false;
   {
@@ -381,7 +539,7 @@ void DesktopUsbLink::tick(const DesktopSettings &) {
     return;
   }
 
-  if (_sim_mode || opening || t < next_try) return;
+  if (_sim_mode || opening || t < next_try || _auto_winusb_paused.load(std::memory_order_relaxed)) return;
   if (t - last_scan < 0.75) return;
   {
     std::lock_guard<std::mutex> l(_m);

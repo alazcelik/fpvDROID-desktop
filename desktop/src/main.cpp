@@ -24,6 +24,7 @@
 #include "test_card.h"
 #include "usb_link.h"
 #include "video_renderer.h"
+#include "win_driver.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -39,6 +40,20 @@ using namespace kp::desktop;
 
 namespace {
 LogBuffer *g_logs = nullptr;
+
+#ifdef _WIN32
+std::atomic<bool> g_restore_on_ctrl{false};
+
+BOOL WINAPI win_console_ctrl_handler(DWORD ctrl_type) {
+  if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT ||
+      ctrl_type == CTRL_LOGOFF_EVENT || ctrl_type == CTRL_SHUTDOWN_EVENT) {
+    if (g_restore_on_ctrl.load(std::memory_order_relaxed) && win_driver::has_managed_devices()) {
+      win_driver::restore_all_drivers();
+    }
+  }
+  return FALSE;
+}
+#endif
 
 void log_sink(kp::LogLevel lvl, const char *msg) {
   if (g_logs) g_logs->add(static_cast<int>(lvl), msg);
@@ -66,6 +81,7 @@ void print_help() {
       "  --record-test SECONDS OUT Record test-card video to OUT (.mp4) and exit\n"
       "  --smoke-test FRAMES OUT   Render N frames, save screenshot to OUT (.ppm), and exit\n"
       "  --tab NAME                Initial tab: channel|spectrum|view|picture|signal|dvr\n"
+      "  --no-elevate              Do not prompt for UAC elevation on Windows startup\n"
       "  -v                        Enable debug logging\n"
       "  -h, --help                Show this help\n");
 }
@@ -84,6 +100,7 @@ int main(int argc, char **argv) {
   bool start_fs = false;
   bool start_test_card = false;
   bool verbose = false;
+  bool no_elevate = false;
   int smoke_frames = 0;
   std::string smoke_out;
   double record_test_s = 0.0;
@@ -102,6 +119,8 @@ int main(int argc, char **argv) {
       start_fs = true;
     } else if (arg == "--test-card") {
       start_test_card = true;
+    } else if (arg == "--no-elevate") {
+      no_elevate = true;
     } else if (arg == "--hdz") {
       cli_hdz = true;
       cli_hdz_set = true;
@@ -148,6 +167,20 @@ int main(int argc, char **argv) {
 #else
   const bool sim_mode = false;
 #endif
+
+#ifdef _WIN32
+  if (settings.auto_winusb && !no_elevate && !sim_mode && !start_test_card && smoke_frames == 0 &&
+      record_test_s == 0.0 && !win_driver::is_elevated()) {
+    KP_LOGI("win_driver: requesting Administrator elevation for automatic WinUSB switching...");
+    if (win_driver::relaunch_elevated(argc, argv)) {
+      return 0;
+    }
+    KP_LOGW("win_driver: elevation declined or failed; continuing without auto-WinUSB.");
+  }
+  g_restore_on_ctrl.store(settings.auto_winusb, std::memory_order_relaxed);
+  SetConsoleCtrlHandler(win_console_ctrl_handler, TRUE);
+#endif
+  (void)no_elevate;
 
   // Headless test-card DVR verification shortcut
   if (record_test_s > 0.0) {
@@ -267,12 +300,14 @@ int main(int argc, char **argv) {
   if (start_tab >= 0) ui.set_tab(start_tab);
 
   // Skip hardware probing during pure --test-card --smoke-test runs so nothing touches USB unexpectedly.
+  link.set_auto_winusb(settings.auto_winusb);
   if (!(smoke_frames > 0 && start_test_card && !sim_mode)) {
     link.start();
   }
 
   bool is_fullscreen = start_fs;
   bool running = true;
+  bool restart_as_admin = false;
   int frame_count = 0;
   int test_card_tick = 0;
   bool last_vsync = settings.vsync;
@@ -341,12 +376,20 @@ int main(int argc, char **argv) {
 
     const UiFrameResult res = ui.render(win_w, win_h, is_fullscreen);
     if (res.request_quit) running = false;
+    if (res.request_restart_as_admin) {
+      restart_as_admin = true;
+      running = false;
+    }
     if (res.request_fullscreen_toggle) {
       is_fullscreen = !is_fullscreen;
       SDL_SetWindowFullscreen(window, is_fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
     }
     if (res.settings_dirty) {
       record_osd.store(settings.record_osd, std::memory_order_relaxed);
+      link.set_auto_winusb(settings.auto_winusb);
+#ifdef _WIN32
+      g_restore_on_ctrl.store(settings.auto_winusb, std::memory_order_relaxed);
+#endif
       link.apply_settings(settings, true);
       if (settings.vsync != last_vsync) {
         SDL_GL_SetSwapInterval(settings.vsync ? 1 : 0);
@@ -397,7 +440,21 @@ int main(int argc, char **argv) {
   }
 
   dvr.stop();
-  link.stop();
+  link.shutdown();
+#ifdef _WIN32
+  if (restart_as_admin) {
+    g_restore_on_ctrl.store(false, std::memory_order_relaxed);
+    if (!win_driver::relaunch_elevated(argc, argv)) {
+      KP_LOGW("win_driver: restart as Admin was cancelled or failed.");
+    }
+  } else if (settings.auto_winusb && win_driver::has_managed_devices()) {
+    std::string detail;
+    const int restored = win_driver::restore_all_drivers(&detail);
+    KP_LOGI("win_driver: exit restore finished (restored=%d, %s)", restored, detail.c_str());
+  }
+#endif
+  (void)restart_as_admin;
+
   ImGui_ImplOpenGL3_Shutdown();
   ImGui_ImplSDL2_Shutdown();
   ImGui::DestroyContext();

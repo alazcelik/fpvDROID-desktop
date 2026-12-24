@@ -10,6 +10,7 @@
 #include "settings.h"
 #include "usb_link.h"
 #include "video_renderer.h"
+#include "win_driver.h"
 
 namespace kp::desktop {
 
@@ -32,6 +33,7 @@ struct UiFrameResult {
   std::string card_label;
   bool request_quit = false;
   bool request_fullscreen_toggle = false;
+  bool request_restart_as_admin = false;
   bool settings_dirty = false;
   bool test_card_enabled = false;
 };
@@ -83,6 +85,8 @@ private:
   double _last_mouse_s = 0.0;
   double _last_spec_poll_s = 0.0;
   double _last_dvr_stat_s = 0.0;
+  double _last_win_drv_poll_s = 0.0;
+  std::vector<win_driver::DeviceDriverInfo> _win_drivers;
   SpectrumData _spectrum;
   DvrFolderStats _dvr_stats;
   std::string _toast;

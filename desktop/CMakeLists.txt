@@ -107,15 +107,21 @@ set(FPV_GUI_SOURCES
   src/main.cpp
   src/app_ui.cpp
   src/usb_link.cpp
+  src/win_driver.cpp
   src/frame_bridge.cpp
   src/dvr.cpp
   src/osd_font.cpp
   src/settings.cpp)
 
+if(WIN32)
+  list(APPEND FPV_GUI_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/cmake/fpvdroid.rc)
+endif()
+
 function(configure_fpv_gui target)
   add_dependencies(${target} fpvdroid_osd_asset)
   target_include_directories(${target} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party
     ${FPVDROID_ROOT}/native/radio
     ${FPVDROID_ROOT}/native/render
@@ -124,7 +130,10 @@ function(configure_fpv_gui target)
     ${GEN_DIR})
   target_compile_options(${target} PRIVATE -O2 -Wall -Wextra)
   if(WIN32)
-    target_link_libraries(${target} PRIVATE opengl32 shell32 ws2_32 advapi32 ole32)
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/cmake/fpvdroid.rc PROPERTIES
+      OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/cmake/fpvdroid.manifest)
+    target_link_libraries(${target} PRIVATE
+      opengl32 shell32 ws2_32 advapi32 ole32 setupapi newdev cfgmgr32 crypt32 wintrust)
     if(FPVDROID_STATIC_WIN AND MINGW)
       target_link_options(${target} PRIVATE -static -mwindows)
     elseif(MINGW)

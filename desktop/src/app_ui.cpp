@@ -399,6 +399,10 @@ void AppUi::draw_status_bar(int view_w, bool is_fullscreen, UiFrameResult &res) 
   }
   ImGui::SameLine();
   ImGui::TextUnformatted(text.c_str());
+  const std::string cause = _link.cause();
+  if (!cause.empty() && ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("%s", cause.c_str());
+  }
 
   // Right-aligned controls
   const float right_x = static_cast<float>(view_w) - 340.0f;
@@ -800,7 +804,7 @@ void AppUi::draw_signal_tab(UiFrameResult &res) {
   const AdapterInfo ad = _link.adapter();
   const StatusSnapshot st = _link.status();
 
-  ImGui::BeginChild("##ad_card", ImVec2(-1, 108), true);
+  ImGui::BeginChild("##ad_card", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
   if (_link.is_sim()) {
     ImGui::TextColored(kColAccent, "Simulated Receiver (KP_SIM_FILE)");
     ImGui::TextDisabled("Running full radio + decoder pipeline from IQ recording.");
@@ -812,6 +816,16 @@ void AppUi::draw_signal_tab(UiFrameResult &res) {
     ImGui::TextColored(kColErr, "No compatible RTL8812BU adapter detected");
     ImGui::TextDisabled("Supported: Archer T4U v3, T5U Plus, T3U, T3U Plus, generic 0bda:b812");
   }
+  if (!_link.is_sim() && _link.state() != DesktopUsbLink::State::Running) {
+    const std::string msg = _link.message();
+    const std::string cause = _link.cause();
+    if (!msg.empty()) ImGui::TextColored(kColWarn, "%s", msg.c_str());
+    if (!cause.empty()) {
+      ImGui::PushStyleColor(ImGuiCol_Text, kColErr);
+      ImGui::TextWrapped("Detail: %s", cause.c_str());
+      ImGui::PopStyleColor();
+    }
+  }
   if (!_link.is_sim()) {
     if (ImGui::Button("Reconnect")) _link.reconnect();
     ImGui::SameLine();
@@ -820,6 +834,54 @@ void AppUi::draw_signal_tab(UiFrameResult &res) {
   }
   if (ImGui::Button("Setup Guide")) _show_setup_guide = true;
   ImGui::EndChild();
+
+#ifdef _WIN32
+  {
+    const double t = now_s();
+    if (t - _last_win_drv_poll_s >= 1.0) {
+      _last_win_drv_poll_s = t;
+      _win_drivers = win_driver::list_adapters();
+    }
+    const bool elevated = win_driver::is_elevated();
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::TextColored(kColDim, "WINDOWS DRIVER (AUTO-WINUSB)");
+    if (elevated) {
+      ImGui::TextColored(kColLive, "Privileges: Administrator (auto-WinUSB enabled)");
+    } else {
+      ImGui::TextColored(kColWarn, "Privileges: Standard user (admin needed to switch USB driver)");
+      ImGui::SameLine();
+      if (ImGui::Button("Restart as Admin")) res.request_restart_as_admin = true;
+    }
+
+    if (!_win_drivers.empty()) {
+      for (const auto &d : _win_drivers) {
+        const char *label = d.is_winusb
+                                ? (d.managed_by_us ? "WinUSB (auto — Wi-Fi restores on exit)" : "WinUSB (external)")
+                                : (d.service.empty() ? "No driver" : d.service.c_str());
+        ImVec4 col = d.is_winusb ? kColLive : kColWarn;
+        ImGui::TextColored(col, "  %04x:%04x  ->  %s", d.vid, d.pid, label);
+      }
+    }
+
+    res.settings_dirty |=
+        ImGui::Checkbox("Auto-switch to WinUSB on open & restore Wi-Fi on close", &_s.auto_winusb);
+
+    ImGui::BeginDisabled(!elevated || _link.is_sim());
+    if (ImGui::Button("Switch to WinUSB")) {
+      _link.switch_driver_to_winusb();
+      _last_win_drv_poll_s = 0.0;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Restore Wi-Fi Driver")) {
+      _link.restore_wifi_driver();
+      _last_win_drv_poll_s = 0.0;
+    }
+    ImGui::EndDisabled();
+  }
+#endif
 
   ImGui::Spacing();
   ImGui::TextColored(kColDim, "RECEIVER OPTIONS");
@@ -1065,14 +1127,14 @@ void AppUi::draw_setup_guide_modal() {
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
-    ImGui::TextColored(kColLive, "Windows (one-time Zadig setup)");
+    ImGui::TextColored(kColLive, "Windows (automatic WinUSB switching)");
     ImGui::TextWrapped(
-        "1. Plug the adapter directly into a USB 3.0 port (avoid hubs).\n"
-        "2. Download and run Zadig (https://zadig.akeo.ie/).\n"
-        "3. Enable Options -> List All Devices.\n"
-        "4. Select the adapter (verify USB ID matches one above).\n"
-        "5. Choose WinUSB as target driver and click Replace Driver.\n"
-        "Note: To restore normal Wi-Fi later, uninstall the device in Device Manager and replug it.");
+        "fpvdroid.exe automatically switches supported RTL8812BU adapters to WinUSB when opened "
+        "(accept the Administrator prompt once) and restores the original Wi-Fi driver when closed.\n"
+        "Manual fallback if Auto-WinUSB is disabled:\n"
+        "  1. Plug the adapter directly into a USB 3.0 port (avoid hubs).\n"
+        "  2. Run Zadig (https://zadig.akeo.ie/), enable Options -> List All Devices.\n"
+        "  3. Select the adapter, choose WinUSB, and click Replace Driver.");
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();

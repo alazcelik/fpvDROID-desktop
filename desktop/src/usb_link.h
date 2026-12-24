@@ -162,11 +162,16 @@ public:
 
   void start();
   void stop();
+  void shutdown();
   void tick(const DesktopSettings &s);  // Call periodically from UI thread
 
   void retry_now();
   void reconnect();
   void force_usb3_switch();
+  void set_auto_winusb(bool on);
+  void pause_auto_winusb(bool paused);
+  void switch_driver_to_winusb();
+  void restore_wifi_driver();
   void apply_settings(const DesktopSettings &s, bool retune_if_needed);
   void tune(double mhz, bool hdz);
   void scan(double prefer_mhz = 0, bool prefer_hdz = false);
@@ -200,6 +205,8 @@ private:
   bool _sim_mode = false;
   std::function<void()> _on_radio_up;
   std::function<void(int)> _on_hold_picture;
+  std::atomic<bool> _auto_winusb{true};
+  std::atomic<bool> _auto_winusb_paused{false};
 
   mutable std::mutex _m;
   State _state = State::NoAdapter;

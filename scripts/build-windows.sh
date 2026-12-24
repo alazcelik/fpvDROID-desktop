@@ -38,16 +38,18 @@ Supported RTL8812BU USB Wi-Fi adapters:
   - TP-Link Archer T3U Plus  (2357:0138)
   - Generic RTL8812BU        (0bda:b812)
 
-One-time Driver Setup (Zadig -> WinUSB):
+Automatic Driver Switching (WinUSB):
   1. Plug the adapter directly into a USB 3.0 port (avoid hubs).
-  2. Download Zadig from https://zadig.akeo.ie/
-  3. Enable Options -> List All Devices.
-  4. Select the adapter and confirm its USB ID matches one above.
-  5. Choose WinUSB as the target driver and click Replace Driver.
-  6. Run fpvdroid.exe.
+  2. Run fpvdroid.exe and accept the Administrator prompt once.
+  3. fpvdroid.exe automatically switches the adapter to WinUSB while open
+     and automatically restores the original Windows Wi-Fi driver when closed.
+  4. Adapters already permanently bound to WinUSB (e.g. via Zadig) are left alone.
 
-To restore normal Wi-Fi later:
-  Open Device Manager, uninstall the device (check delete driver software), and replug it.
+Manual Fallback (optional, if Auto-WinUSB is turned off in Signal tab):
+  1. Download Zadig from https://zadig.akeo.ie/
+  2. Enable Options -> List All Devices.
+  3. Select the adapter and confirm its USB ID matches one above.
+  4. Choose WinUSB as the target driver and click Replace Driver.
 
 Optional DVR Recording:
   Install ffmpeg and ensure ffmpeg.exe is on your PATH to record MP4 clips.

@@ -48,6 +48,7 @@ struct DesktopSettings {
   bool blind_spot_repair = true;
   bool gain_auto = true;
   float gain_db = 30.0f;
+  bool auto_winusb = true;
 
   // DVR
   bool auto_record = false;

@@ -116,6 +116,7 @@ DesktopSettings settings_load() {
     get_if(j, "blind_spot_repair", s.blind_spot_repair);
     get_if(j, "gain_auto", s.gain_auto);
     get_if(j, "gain_db", s.gain_db);
+    get_if(j, "auto_winusb", s.auto_winusb);
     get_if(j, "auto_record", s.auto_record);
     get_if(j, "record_osd", s.record_osd);
     get_if(j, "dvr_quality", s.dvr_quality);
@@ -173,6 +174,7 @@ bool settings_save(const DesktopSettings &s) {
   j["blind_spot_repair"] = s.blind_spot_repair;
   j["gain_auto"] = s.gain_auto;
   j["gain_db"] = s.gain_db;
+  j["auto_winusb"] = s.auto_winusb;
   j["auto_record"] = s.auto_record;
   j["record_osd"] = s.record_osd;
   j["dvr_quality"] = s.dvr_quality;
