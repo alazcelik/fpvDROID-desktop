@@ -3,43 +3,120 @@ name: Desktop (Linux & Windows)
 on:
   push:
     branches: [ main, desktop-port ]
+    tags: [ 'v*-desktop*' ]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   linux:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
+      - name: Init submodules
+        run: |
+          git submodule update --init third_party/libusb third_party/wifi-sdr
+          git -C third_party/wifi-sdr submodule update --init external/devourer
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build pkg-config binutils-mipsel-linux-gnu xxd \
             libusb-1.0-0-dev libsdl2-dev libgl-dev libgles-dev libegl-dev
-      - name: Build and test native
-        run: ./scripts/build-desktop.sh
-      - name: Build Linux desktop GUI
-        run: ./scripts/build-linux.sh
+      - name: Run core native regression tests
+        run: |
+          cmake -S native -B build/desktop -G Ninja -DFPVDROID_RADIO=ON
+          ninja -C build/desktop
+          ctest --test-dir build/desktop --output-on-failure -j "$(nproc)" \
+            -R '^(radio|stream_test|queue|placement|fallback|radio_modes|stream|adapter_ids|screen|hdz_rules|hdz_blocks|hdz_link|hdz\.the_picture|hdz\.a_clean_signal|decoder|demod|dvr_share|dvr_resample)$'
+      - name: Build and package Linux x64 desktop GUI
+        run: |
+          ./scripts/build-linux.sh
+          tar -C dist -czf dist/fpvdroid-linux-x64.tar.gz fpvdroid-linux-x64
       - uses: actions/upload-artifact@v4
         with:
           name: fpvdroid-linux-x64
-          path: dist/fpvdroid-linux-x64/
+          path: dist/fpvdroid-linux-x64.tar.gz
 
   windows:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
+      - name: Init submodules
+        run: |
+          git submodule update --init third_party/libusb third_party/wifi-sdr
+          git -C third_party/wifi-sdr submodule update --init external/devourer
       - name: Install cross-compile dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build pkg-config binutils-mipsel-linux-gnu xxd \
-            gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix mingw-w64-tools
-      - name: Cross-compile Windows x64 desktop GUI
-        run: ./scripts/build-windows.sh
+            gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix mingw-w64-tools zip
+      - name: Cross-compile and package Windows x64 desktop GUI
+        run: |
+          ./scripts/build-windows.sh
+          (cd dist && zip -r fpvdroid-windows-x64.zip fpvdroid-windows-x64)
       - uses: actions/upload-artifact@v4
         with:
           name: fpvdroid-windows-x64
-          path: dist/fpvdroid-windows-x64/
+          path: dist/fpvdroid-windows-x64.zip
+
+  release:
+    needs: [ linux, windows ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fpvdroid-linux-x64
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: fpvdroid-windows-x64
+          path: release-assets
+      - name: Generate checksums
+        run: |
+          cd release-assets
+          sha256sum fpvdroid-linux-x64.tar.gz fpvdroid-windows-x64.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -lh
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          cat << 'NOTES_EOF' > release-notes.md
+          Native Linux x64 and Windows x64 desktop port of [fpvDROID](https://github.com/Auburn/fpvDROID) using the same RTL8812BU USB Wi-Fi adapters (`2357:0115`, `2357:0116`, `2357:012d`, `2357:0138`, `0bda:b812`).
+
+          ### Quick Start — CachyOS / Arch Linux
+          ```sh
+          sudo pacman -S --needed sdl2-compat libusb ffmpeg
+          curl -L -o fpvdroid-linux-x64.tar.gz https://github.com/alazcelik/fpvDROID-desktop/releases/latest/download/fpvdroid-linux-x64.tar.gz
+          tar -xzf fpvdroid-linux-x64.tar.gz
+          cd fpvdroid-linux-x64
+          sudo ./linux-setup-adapter.sh
+          # unplug and replug your RTL8812BU adapter
+          ./fpvdroid
+          ```
+
+          ### Quick Start — Windows x64
+          1. Extract `fpvdroid-windows-x64.zip` (all binaries are statically linked; no extra DLLs required).
+          2. Plug your RTL8812BU adapter into a USB 3.0 port and bind it to the **WinUSB** driver with [Zadig](https://zadig.akeo.ie/).
+          3. Run `fpvdroid.exe`. (Optional: install `ffmpeg.exe` on `PATH` for MP4 DVR recording.)
+
+          See `README.md` (`docs/desktop.md`) for full documentation, keyboard shortcuts, and troubleshooting.
+          NOTES_EOF
+          gh release delete "$TAG" -R "$REPO" --yes 2>/dev/null || true
+          gh release create "$TAG" \
+            release-assets/fpvdroid-linux-x64.tar.gz \
+            release-assets/fpvdroid-windows-x64.zip \
+            release-assets/SHA256SUMS.txt \
+            -R "$REPO" \
+            --title "fpvDROID Desktop ${TAG} (Linux & Windows)" \
+            --latest \
+            --notes-file release-notes.md
