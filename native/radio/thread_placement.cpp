@@ -8,25 +8,40 @@
 #include <string>
 #include <vector>
 
+#if defined(__linux__)
 #include <dirent.h>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/resource.h>
 #include <unistd.h>
+#elif defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include "log.h"
 
 namespace kp {
 
 void boost_thread(const char *what) {
+#if defined(__linux__)
   const int tid = static_cast<int>(gettid());
   const int rc = setpriority(PRIO_PROCESS, tid, -10);
-#if defined(__linux__)
   char name[16];  // the kernel keeps 15 characters
   std::snprintf(name, sizeof name, "%s", what);
   pthread_setname_np(pthread_self(), name);
-#endif
   KP_LOGI("radio: %s thread %d nice -10: %s", what, tid, rc == 0 ? "ok" : "refused");
+#elif defined(_WIN32)
+  const BOOL ok = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+  KP_LOGI("radio: %s thread priority above normal: %s", what, ok ? "ok" : "refused");
+#else
+  (void)what;
+#endif
 }
 
 std::vector<int> cores_named(const std::vector<long> &capacity, std::string_view name) {
@@ -200,17 +215,20 @@ bool CoreKeeper::look() {
 }
 
 CoreKeeper calm_thread(const char *what) {
+#if defined(__linux__)
   const int tid = static_cast<int>(gettid());
   const int rc = setpriority(PRIO_PROCESS, tid, 10);
-#if defined(__linux__)
   char name[16];  // the kernel keeps 15 characters
   std::snprintf(name, sizeof name, "%s", what);
   pthread_setname_np(pthread_self(), name);
-#endif
   KP_LOGI("radio: %s thread %d nice 10: %s", what, tid, rc == 0 ? "ok" : "refused");
-#if defined(__linux__)
   return CoreKeeper(what, cores_named(core_capacities(), "slow"), "the slow cores");  // its first look asks, and logs
+#elif defined(_WIN32)
+  const BOOL ok = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+  KP_LOGI("radio: %s thread priority below normal: %s", what, ok ? "ok" : "refused");
+  return CoreKeeper();
 #else
+  (void)what;
   return CoreKeeper();
 #endif
 }

@@ -1,7 +1,11 @@
 // fpvDROID video renderer. See video_renderer.h.
 #include "video_renderer.h"
 
+#ifdef FPVDROID_DESKTOP_GL
+#include "desktop_gl.h"
+#else
 #include <GLES3/gl3.h>
+#endif
 
 #include <algorithm>
 #include <cmath>

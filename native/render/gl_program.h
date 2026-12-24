@@ -1,16 +1,22 @@
 // A GLES 3 shader program built from source, for whoever draws with one (the screen's renderer, the DVR's resize).
 #pragma once
+#ifdef FPVDROID_DESKTOP_GL
+#include "desktop_gl.h"
+#define KP_GLSL_VERSION "#version 330 core\n"
+#else
 #include <GLES3/gl3.h>
+#define KP_GLSL_VERSION "#version 300 es\n"
+#endif
 
 #include "log.h"
 
 namespace kp {
 
-// One shader of the current context: "#version 300 es", then `defines` ("#define X\n" lines, or ""), then `source`
+// One shader of the current context: GLSL version line, then `defines` ("#define X\n" lines, or ""), then `source`
 // (which has no #version line of its own). 0: it did not compile (why is in the log).
 inline GLuint gl_shader(GLenum type, const char *defines, const char *source) {
   const GLuint s = glCreateShader(type);
-  const char *const parts[] = {"#version 300 es\n", defines, source};
+  const char *const parts[] = {KP_GLSL_VERSION, defines, source};
   glShaderSource(s, 3, parts, nullptr);
   glCompileShader(s);
   GLint ok = 0;

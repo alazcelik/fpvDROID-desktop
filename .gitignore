@@ -1,5 +1,6 @@
 .superpowers/
 build/
+dist/
 *.cs16
 .gradle/
 local.properties

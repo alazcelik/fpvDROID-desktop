@@ -10,6 +10,14 @@
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 #include <fcntl.h>
 #define KP_WRITE_BACK 1
+#elif defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #endif
 
 #include "capture_pack.h"
@@ -24,6 +32,12 @@ double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock:
 // Half of the memory the phone has free (/proc/meminfo's MemAvailable), kPackedMost at most; kPackedUnknown where it
 // cannot be read.
 size_t packed_budget() {
+#if defined(_WIN32)
+  MEMORYSTATUSEX ms{};
+  ms.dwLength = sizeof ms;
+  if (!GlobalMemoryStatusEx(&ms)) return Recording::kPackedUnknown;
+  return static_cast<size_t>(std::min<unsigned long long>(ms.ullAvailPhys / 2, Recording::kPackedMost));
+#else
   FILE *f = std::fopen("/proc/meminfo", "r");
   if (!f) return Recording::kPackedUnknown;
   char line[128];
@@ -33,6 +47,7 @@ size_t packed_budget() {
   std::fclose(f);
   if (!kb) return Recording::kPackedUnknown;
   return static_cast<size_t>(std::min<unsigned long long>(kb * 1024 / 2, Recording::kPackedMost));
+#endif
 }
 
 // A bank's words on the way to the packer: a bank's worth, n of them the stream's.

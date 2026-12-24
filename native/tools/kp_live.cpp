@@ -21,6 +21,10 @@
 #include <cstdlib>
 #include <string>
 #include <thread>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #include "log.h"
 #include "radio.h"
@@ -70,9 +74,14 @@ int main(int argc, char **argv) {
       return 2;
     }
   }
+#ifdef _WIN32
+  if (frames) _setmode(_fileno(stdout), _O_BINARY);
+#endif
   std::signal(SIGINT, [](int) { g_stop = true; });
   std::signal(SIGTERM, [](int) { g_stop = true; });
+#ifdef SIGPIPE
   std::signal(SIGPIPE, [](int) { g_stop = true; });
+#endif
   Radio radio([&](const Frame &f) {
     if (frames && f.finished()) {  // (with --strips: once a picture's last strip is in)
       std::fwrite(f.data, 1, static_cast<size_t>(f.width) * f.height * 4, stdout);

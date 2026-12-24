@@ -1,7 +1,11 @@
 // A PictureLayer (dsp/picture_layer.h) as a texture of one GL context: made when the layer is another one, and then
 // only the lines that changed are sent.
 #pragma once
+#ifdef FPVDROID_DESKTOP_GL
+#include "desktop_gl.h"
+#else
 #include <GLES3/gl3.h>
+#endif
 
 #include <memory>
 #include <utility>
@@ -22,7 +26,11 @@ public:
         if (_tex) glDeleteTextures(1, &_tex);
         glGenTextures(1, &_tex);
         glBindTexture(GL_TEXTURE_2D, _tex);
+#ifdef FPVDROID_DESKTOP_GL
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, layer->width, layer->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+#else
         glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, layer->width, layer->height);
+#endif
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);

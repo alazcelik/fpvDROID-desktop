@@ -35,6 +35,8 @@ endif()
 if(FPVDROID_RADIO)
   if(ANDROID)
     include(cmake/libusb_android.cmake)  # libusb from source + a pkg-config file devourer can find
+  elseif(WIN32)
+    include(cmake/libusb_windows.cmake)  # libusb from source + a pkg-config file devourer can find
   endif()
   # wifi-sdr assembles the on-chip streamer with mipsel binutils (shell.nix: FPVDROID_MIPS_PREFIX)
   if(DEFINED ENV{FPVDROID_MIPS_PREFIX})
@@ -44,7 +46,7 @@ if(FPVDROID_RADIO)
   endif()
   include(cmake/patches.cmake)  # Play RX's wifi-sdr + devourer patches (patches/), applied once
   add_subdirectory(${FPVDROID_ROOT}/third_party/wifi-sdr wifi-sdr EXCLUDE_FROM_ALL)
-  if(ANDROID)
+  if(ANDROID OR WIN32)
     target_link_libraries(devourer PUBLIC usb-1.0-static)
   endif()
   include(radio/sources.cmake)

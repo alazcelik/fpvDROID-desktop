@@ -191,7 +191,7 @@ class SymbolKinds {
     const float loud = loudness(s);
     const bool on_axes = c.axes > AXES_ON;
     if (on_axes && loud >= LOUD_AXES) return false;
-    if ((on_axes || loud >= LOUDER) && std::min(c.inner, own()) - line() < (on_axes ? NEAR : FAR)) return false;
+    if ((on_axes || loud >= LOUDER) && std::min(c.inner, own()) - line() < (on_axes ? NEAR_LINE : FAR_LINE)) return false;
     return c.inner >= line() || (at == Place::Inside && faded_picture(s, c.inner));
   }
   // How loud symbol s came against the symbols around it: its power over the mean of the middle two of the four (two
@@ -281,7 +281,7 @@ class SymbolKinds {
   // picture_cells: `axes` sure of points on the axes for the cells; how far over the line a turned 16QAM
   // symbol's share is at least; loud enough to be of the header's kind with points on the axes (without: LOUDER); how
   // far over the line the share of such a loud symbol may be; points on the axes before a frame's picture has begun
-  static constexpr float AXES_ON = 0.45f, NEAR = 0.03f, LOUD_AXES = 1.1f, FAR = 0.1f;
+  static constexpr float AXES_ON = 0.45f, NEAR_LINE = 0.03f, LOUD_AXES = 1.1f, FAR_LINE = 0.1f;
   static constexpr float AXES_EDGE = 0.1f;
   // lies_doubtful(): `axes` this sure of 16QAM's cells, and of points on the axes
   static constexpr float AXES_SURE_QAM = -0.3f, AXES_SURE_ON = 0.7f;

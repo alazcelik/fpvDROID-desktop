@@ -1,0 +1,45 @@
+name: Desktop (Linux & Windows)
+
+on:
+  push:
+    branches: [ main, desktop-port ]
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config binutils-mipsel-linux-gnu xxd \
+            libusb-1.0-0-dev libsdl2-dev libgl-dev libgles-dev libegl-dev
+      - name: Build and test native
+        run: ./scripts/build-desktop.sh
+      - name: Build Linux desktop GUI
+        run: ./scripts/build-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fpvdroid-linux-x64
+          path: dist/fpvdroid-linux-x64/
+
+  windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install cross-compile dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config binutils-mipsel-linux-gnu xxd \
+            gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix mingw-w64-tools
+      - name: Cross-compile Windows x64 desktop GUI
+        run: ./scripts/build-windows.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fpvdroid-windows-x64
+          path: dist/fpvdroid-windows-x64/
