@@ -81,16 +81,19 @@ struct FfmpegPipe {
     std::wstring wcmd(static_cast<size_t>(std::max(wlen, 1)), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, cmd.c_str(), -1, wcmd.data(), wlen);
 
+    HANDLE nul_h =
+        CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
     STARTUPINFOW si{};
     si.cb = sizeof si;
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = read_h;
-    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    si.hStdOutput = (nul_h != INVALID_HANDLE_VALUE) ? nul_h : GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError = (nul_h != INVALID_HANDLE_VALUE) ? nul_h : GetStdHandle(STD_ERROR_HANDLE);
     PROCESS_INFORMATION pi{};
     const BOOL ok = CreateProcessW(nullptr, wcmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
                                    &si, &pi);
     CloseHandle(read_h);
+    if (nul_h != INVALID_HANDLE_VALUE) CloseHandle(nul_h);
     if (!ok) {
       CloseHandle(write_h);
       write_h = INVALID_HANDLE_VALUE;
